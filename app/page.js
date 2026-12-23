@@ -243,6 +243,7 @@ export default function MyLifeDashboard() {
   });
   const [selectedDate, setSelectedDate] = useState("");
   const [calFilter, setCalFilter] = useState("all");
+  const [agendaMode, setAgendaMode] = useState("month"); // month | day
 
   // Quick forms inside tabs
   const [editPayday, setEditPayday] = useState(false);
@@ -775,19 +776,42 @@ export default function MyLifeDashboard() {
     );
   }
 
-  const selectedTasks = tasks.filter(
-    (t) =>
-      t.due_date === selectedDate &&
-      (calFilter === "all" || t.category === calFilter)
-  );
-  const selectedCalEvents = calEvents.filter(
-    (ev) =>
-      ev.date === selectedDate &&
-      (calFilter === "all" || ev.category === calFilter)
-  );
-  const selectedBirthdays = birthdays.filter(
-    (b) => b.birth_date && b.birth_date.slice(5) === selectedDate.slice(5)
-  );
+  // Agenda filtering (Month vs Day)
+  const viewMonthPrefix = `${viewMonth.year}-${String(viewMonth.month + 1).padStart(2, "0")}`;
+  const viewMonthOnly = String(viewMonth.month + 1).padStart(2, "0");
+
+  const selectedTasks = tasks
+    .filter((t) => {
+      const matchDate =
+        agendaMode === "month"
+          ? (t.due_date || "").startsWith(viewMonthPrefix)
+          : t.due_date === selectedDate;
+      return matchDate && (calFilter === "all" || t.category === calFilter);
+    })
+    .sort((a, b) => (a.due_date || "").localeCompare(b.due_date || ""));
+
+  const selectedCalEvents = calEvents
+    .filter((ev) => {
+      const matchDate =
+        agendaMode === "month"
+          ? (ev.date || "").startsWith(viewMonthPrefix)
+          : ev.date === selectedDate;
+      return matchDate && (calFilter === "all" || ev.category === calFilter);
+    })
+    .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+
+  const selectedBirthdays = birthdays.filter((b) => {
+    if (!b.birth_date) return false;
+    return agendaMode === "month"
+      ? b.birth_date.slice(5, 7) === viewMonthOnly
+      : b.birth_date.slice(5) === selectedDate.slice(5);
+  });
+
+  const showPaydayInAgenda =
+    settings.payday_date &&
+    (agendaMode === "month"
+      ? settings.payday_date.startsWith(viewMonthPrefix)
+      : settings.payday_date === selectedDate);
 
   return (
     <div className="min-h-screen pb-24 md:pb-10">
@@ -1103,33 +1127,48 @@ export default function MyLifeDashboard() {
                 </div>
               </div>
 
-              {/* Selected Date Agenda Panel */}
+              {/* Selected Date / Monthly Agenda Panel */}
               <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 flex flex-col justify-between">
                 <div>
-                  <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center justify-between mb-3 gap-2">
                     <div>
                       <span className="text-xs text-slate-400 font-medium">
-                        Agenda Tarikh Dipilih
+                        {agendaMode === "month"
+                          ? "Agenda Penuh Bulan Ini"
+                          : "Agenda Tarikh Dipilih"}
                       </span>
                       <h3 className="text-base font-bold text-slate-900">
-                        {selectedDate}
+                        {agendaMode === "month"
+                          ? `${MONTHS_MY[viewMonth.month]} ${viewMonth.year}`
+                          : selectedDate}
                       </h3>
                     </div>
-                    <button
-                      onClick={() => {
-                        setManualForm((p) => ({ ...p, due_date: selectedDate }));
-                        setShowAddModal(true);
-                      }}
-                      className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800"
-                    >
-                      + Tambah
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() =>
+                          setAgendaMode(agendaMode === "month" ? "day" : "month")
+                        }
+                        className="text-[11px] font-semibold px-2 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700"
+                      >
+                        {agendaMode === "month" ? "1 Hari" : "Sebulan"}
+                      </button>
+                      <button
+                        onClick={() => {
+                          setManualForm((p) => ({ ...p, due_date: selectedDate }));
+                          setShowAddModal(true);
+                        }}
+                        className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800"
+                      >
+                        + Tambah
+                      </button>
+                    </div>
                   </div>
 
                   <div className="space-y-2 max-h-96 overflow-y-auto">
-                    {settings.payday_date === selectedDate && (
+                    {showPaydayInAgenda && (
                       <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
-                        💰 Hari Gaji Masuk (RM {Number(settings.payday_amount).toFixed(2)})
+                        💰 Hari Gaji Masuk ({settings.payday_date}) · RM{" "}
+                        {Number(settings.payday_amount).toFixed(2)}
                       </div>
                     )}
 
@@ -1138,16 +1177,16 @@ export default function MyLifeDashboard() {
                         key={b.id}
                         className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-xs font-semibold text-blue-900"
                       >
-                        🎂 Hari Jadi: {b.person_name}
+                        🎂 Hari Jadi: {b.person_name} ({b.birth_date})
                       </div>
                     ))}
 
                     {selectedTasks.length === 0 &&
                       selectedCalEvents.length === 0 &&
                       selectedBirthdays.length === 0 &&
-                      settings.payday_date !== selectedDate && (
+                      !showPaydayInAgenda && (
                         <p className="text-xs text-slate-400 py-8 text-center">
-                          Tiada tugasan atau acara dijadualkan pada tarikh ini.
+                          Tiada tugasan atau acara dijadualkan untuk tempoh ini.
                         </p>
                       )}
 
@@ -1173,6 +1212,9 @@ export default function MyLifeDashboard() {
                               }`}
                             >
                               Google · {ev.source}
+                            </span>
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              {ev.date}
                             </span>
                             {ev.time && (
                               <span className="text-[10px] text-slate-500 inline-flex items-center gap-0.5">
@@ -1231,6 +1273,11 @@ export default function MyLifeDashboard() {
                                 ? "RISDA"
                                 : "UiTM"}
                             </span>
+                            {t.due_date && (
+                              <span className="text-[10px] font-semibold text-slate-500">
+                                {t.due_date}
+                              </span>
+                            )}
                             {t.ref_no && (
                               <span className="text-[10px] text-slate-500">
                                 Fail: {t.ref_no}
