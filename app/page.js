@@ -1,4 +1,4 @@
-"use client";
+ "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
 import { createClient } from "@supabase/supabase-js";
@@ -62,6 +62,13 @@ function nextBirthdayDays(birthDateStr, todayStr) {
     next = new Date(now.getFullYear() + 1, Number(parts[1]) - 1, Number(parts[2]));
   }
   return Math.round((next - now) / (1000 * 60 * 60 * 24));
+}
+
+function mapCalSourceToCategory(source = "") {
+  const s = source.toLowerCase();
+  if (s.includes("uitm") || s.includes("study")) return "study";
+  if (s.includes("risda") || s.includes("kerja")) return "kerja";
+  return "personal";
 }
 
 const MONTHS_MY = [
@@ -224,6 +231,11 @@ export default function MyLifeDashboard() {
   const [birthdays, setBirthdays] = useState([]);
   const [subjects, setSubjects] = useState([]);
 
+  // Google Calendar Sync States
+  const [calEvents, setCalEvents] = useState([]);
+  const [calLoading, setCalLoading] = useState(false);
+  const [calNotice, setCalNotice] = useState("");
+
   // Calendar States
   const [viewMonth, setViewMonth] = useState(() => {
     const n = new Date();
@@ -287,9 +299,36 @@ export default function MyLifeDashboard() {
     }
   }, [session]);
 
+  async function fetchCalendarEvents() {
+    setCalLoading(true);
+    setCalNotice("");
+    try {
+      const res = await fetch("/api/calendar-sync");
+      const json = await res.json();
+      if (Array.isArray(json.events)) {
+        const mapped = json.events.map((ev) => ({
+          ...ev,
+          date: String(ev.start || "").slice(0, 10),
+          time: String(ev.start || "").includes("T")
+            ? String(ev.start).slice(11, 16)
+            : "",
+          category: mapCalSourceToCategory(ev.source),
+        }));
+        setCalEvents(mapped);
+      }
+      if (json.warning) setCalNotice(json.warning);
+      else if (json.error) setCalNotice(json.error);
+    } catch {
+      setCalNotice("Gagal memuatkan Google Calendar.");
+    }
+    setCalLoading(false);
+  }
+
   async function fetchAllData() {
     if (!supabase || !session?.user) return;
     setLoadingData(true);
+    fetchCalendarEvents();
+
     const [setRes, taskRes, commRes, expRes, bdayRes, subjRes] = await Promise.all([
       supabase.from("user_settings").select("*").maybeSingle(),
       supabase.from("tasks").select("*").order("due_date", { ascending: true }),
@@ -741,6 +780,11 @@ export default function MyLifeDashboard() {
       t.due_date === selectedDate &&
       (calFilter === "all" || t.category === calFilter)
   );
+  const selectedCalEvents = calEvents.filter(
+    (ev) =>
+      ev.date === selectedDate &&
+      (calFilter === "all" || ev.category === calFilter)
+  );
   const selectedBirthdays = birthdays.filter(
     (b) => b.birth_date && b.birth_date.slice(5) === selectedDate.slice(5)
   );
@@ -772,10 +816,12 @@ export default function MyLifeDashboard() {
             </button>
             <button
               onClick={fetchAllData}
-              title="Segarkan Data"
+              title="Segarkan Data & Google Calendar"
               className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100"
             >
-              <RefreshCw className={`w-4 h-4 ${loadingData ? "animate-spin" : ""}`} />
+              <RefreshCw
+                className={`w-4 h-4 ${loadingData || calLoading ? "animate-spin" : ""}`}
+              />
             </button>
             <button
               onClick={handleLogout}
@@ -899,7 +945,7 @@ export default function MyLifeDashboard() {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               {/* Calendar Box */}
               <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() =>
@@ -951,6 +997,23 @@ export default function MyLifeDashboard() {
                   </div>
                 </div>
 
+                {/* Google Calendar Sync Status Bar */}
+                <div className="flex items-center justify-between text-[11px] text-slate-500 mb-3 px-1">
+                  <span>
+                    {calLoading
+                      ? "Menyegerakkan Google Calendar..."
+                      : calNotice
+                      ? calNotice
+                      : `Google Calendar aktif · ${calEvents.length} acara dimuatkan`}
+                  </span>
+                  <button
+                    onClick={fetchCalendarEvents}
+                    className="text-blue-600 hover:underline font-medium"
+                  >
+                    Sync semula
+                  </button>
+                </div>
+
                 {/* Days Header */}
                 <div className="grid grid-cols-7 text-center text-[11px] font-semibold text-slate-400 mb-2">
                   {["Ahd", "Isn", "Sel", "Rab", "Kha", "Jum", "Sab"].map((d) => (
@@ -967,9 +1030,22 @@ export default function MyLifeDashboard() {
                         t.due_date === cell.dateStr &&
                         (calFilter === "all" || t.category === calFilter)
                     );
-                    const hasPersonal = dayTasks.some((t) => t.category === "personal");
-                    const hasKerja = dayTasks.some((t) => t.category === "kerja");
-                    const hasStudy = dayTasks.some((t) => t.category === "study");
+                    const dayCalEvents = calEvents.filter(
+                      (ev) =>
+                        ev.date === cell.dateStr &&
+                        (calFilter === "all" || ev.category === calFilter)
+                    );
+
+                    const hasPersonal =
+                      dayTasks.some((t) => t.category === "personal") ||
+                      dayCalEvents.some((ev) => ev.category === "personal");
+                    const hasKerja =
+                      dayTasks.some((t) => t.category === "kerja") ||
+                      dayCalEvents.some((ev) => ev.category === "kerja");
+                    const hasStudy =
+                      dayTasks.some((t) => t.category === "study") ||
+                      dayCalEvents.some((ev) => ev.category === "study");
+
                     const isPayday = settings.payday_date === cell.dateStr;
                     const hasBday = birthdays.some(
                       (b) => b.birth_date && b.birth_date.slice(5) === cell.dateStr.slice(5)
@@ -1050,7 +1126,7 @@ export default function MyLifeDashboard() {
                     </button>
                   </div>
 
-                  <div className="space-y-2 max-h-80 overflow-y-auto">
+                  <div className="space-y-2 max-h-96 overflow-y-auto">
                     {settings.payday_date === selectedDate && (
                       <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
                         💰 Hari Gaji Masuk (RM {Number(settings.payday_amount).toFixed(2)})
@@ -1067,13 +1143,53 @@ export default function MyLifeDashboard() {
                     ))}
 
                     {selectedTasks.length === 0 &&
+                      selectedCalEvents.length === 0 &&
                       selectedBirthdays.length === 0 &&
                       settings.payday_date !== selectedDate && (
                         <p className="text-xs text-slate-400 py-8 text-center">
-                          Tiada tugasan dijadualkan pada tarikh ini.
+                          Tiada tugasan atau acara dijadualkan pada tarikh ini.
                         </p>
                       )}
 
+                    {/* Acara dari Google Calendar */}
+                    {selectedCalEvents.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="p-3 rounded-xl border border-slate-200/80 bg-white flex items-start gap-2.5"
+                      >
+                        <Calendar className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <div className="text-xs font-semibold text-slate-800">
+                            {ev.title}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            <span
+                              className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                                ev.category === "study"
+                                  ? "bg-purple-100 text-purple-700"
+                                  : ev.category === "kerja"
+                                  ? "bg-emerald-100 text-emerald-700"
+                                  : "bg-blue-100 text-blue-700"
+                              }`}
+                            >
+                              Google · {ev.source}
+                            </span>
+                            {ev.time && (
+                              <span className="text-[10px] text-slate-500 inline-flex items-center gap-0.5">
+                                <Clock className="w-3 h-3" /> {ev.time}
+                              </span>
+                            )}
+                          </div>
+                          {ev.location && (
+                            <div className="text-[10px] text-slate-400 mt-1 truncate">
+                              📍 {ev.location}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Tugasan dari Dashboard (Supabase) */}
                     {selectedTasks.map((t) => (
                       <div
                         key={t.id}
